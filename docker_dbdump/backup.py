@@ -25,6 +25,7 @@ class DBContainer:
     name: str
     username: str | None
     password: str | None
+    port: int | None
     db_type: DBType
     docker_compose_base: str
     is_supported: bool
@@ -72,6 +73,14 @@ class DBContainer:
             env_dict[key] = value
         return env_dict
 
+    def _parse_postgres_port(self, env: dict[str, str]) -> int:
+        """Non-standard ports are supported via the PGPORT env var, which the
+           official Postgres image honors for the server and its client tools."""
+        value = env.get("PGPORT", '5432')
+        if not value.isdecimal() or not 1 <= int(value) <= 65535:
+            raise BackupError(f"Invalid PGPORT '{value}' in env for container {self.name}")
+        return int(value)
+
     def _apply_label_overrides(self) -> None:
         username_override = self.labels.get(f"{LABEL_PREFIX}username")
         password_override = self.labels.get(f"{LABEL_PREFIX}password")
@@ -94,6 +103,7 @@ class DBContainer:
         env = self._get_container_envs()
         if self.db_type == DBType.POSTGRES:
             self.username = env.get("POSTGRES_USER", "postgres")
+            self.port = self._parse_postgres_port(env)
         else:
             if "MYSQL_USER" in env or "MARIADB_USER" in env:
                 self.username = env.get("MYSQL_USER", env.get("MARIADB_USER", None))
@@ -116,7 +126,7 @@ class DBContainer:
                 backup_cmd = ["mysqldump", ]
             backup_cmd.extend(["-u", self.username, f"-p{self.password}", *MYSQL_MARIADB_ARGUMENTS])
         elif self.db_type == DBType.POSTGRES:
-            backup_cmd = ["pg_dumpall", "--username", self.username]
+            backup_cmd = ["pg_dumpall", "--username", self.username, '--port', self.port]
         else:
             raise BackupError(f"Unkown DB type {self.db_type}")
 
